@@ -1,0 +1,198 @@
+<style>
+  .protected-content [hidden] { display: none !important; }
+
+  .protected-content button { font: inherit; cursor: pointer; }
+
+  .protected-content .protected-gate {
+    box-sizing: border-box;
+    width: min(100%, 420px);
+    margin: 3rem auto 5rem;
+    padding: 2rem;
+    border: 1px solid var(--main-border-color);
+    border-radius: 12px;
+    background: var(--card-bg);
+    color: var(--text-color);
+  }
+
+  .protected-content .protected-icon {
+    display: block;
+    width: 24px;
+    height: 24px;
+    margin: 0 auto 1.5rem;
+    fill: none;
+    stroke: var(--heading-color);
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .protected-content label { display: block; margin-bottom: .45rem; font-size: .85rem; }
+
+  .protected-content .protected-field {
+    display: flex;
+    overflow: hidden;
+    border: 1px solid var(--btn-border-color);
+    border-radius: 7px;
+    background: var(--main-bg);
+  }
+
+  .protected-content .protected-field:focus-within { border-color: var(--input-focus-border-color); }
+
+  .protected-content input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: .65rem .75rem;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--heading-color);
+    font: inherit;
+  }
+
+  .protected-content .protected-show {
+    padding: 0 .75rem;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted-color);
+    font-size: .8rem;
+  }
+
+  .protected-content .protected-error {
+    min-height: 1.4em;
+    margin: .5rem 0;
+    color: #c97064;
+    font-size: .8rem;
+  }
+
+  .protected-content .protected-unlock {
+    width: 100%;
+    padding: .6rem 1rem;
+    border: 1px solid var(--heading-color);
+    border-radius: 7px;
+    background: var(--heading-color);
+    color: var(--main-bg);
+    font-weight: 600;
+    font-size: .9rem;
+  }
+
+  .protected-content .protected-unlock:disabled { cursor: wait; opacity: .65; }
+
+  .protected-content .protected-lock {
+    display: block;
+    margin: 0 0 1rem auto;
+    padding: .35rem .7rem;
+    border: 1px solid var(--btn-border-color);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted-color);
+    font-size: .8rem;
+  }
+
+  .protected-content button:focus-visible { outline: 2px solid var(--input-focus-border-color); outline-offset: 3px; }
+
+</style>
+
+<div class="protected-content" id="protected-content">
+  <button class="protected-lock" id="protected-lock" type="button" hidden>Lock</button>
+  <section class="protected-gate" id="protected-gate" aria-label="Password protected">
+    <svg class="protected-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="5" y="10" width="14" height="11" rx="2"/>
+      <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+    </svg>
+    <form id="protected-form">
+      <label for="protected-password">Password</label>
+      <div class="protected-field">
+        <input id="protected-password" type="password" autocomplete="current-password" aria-describedby="protected-error" required>
+        <button class="protected-show" id="protected-show" type="button" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      <p class="protected-error" id="protected-error" role="alert"></p>
+      <button class="protected-unlock" id="protected-unlock" type="submit">Unlock</button>
+    </form>
+    <noscript><p>Enable JavaScript to unlock.</p></noscript>
+  </section>
+  <div id="protected-body" hidden></div>
+</div>
+
+<script>
+  (() => {
+    'use strict';
+    const form = document.getElementById('protected-form');
+    const password = document.getElementById('protected-password');
+    const errorMessage = document.getElementById('protected-error');
+    const unlockButton = document.getElementById('protected-unlock');
+    const body = document.getElementById('protected-body');
+    const decode = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
+
+    document.getElementById('protected-lock').addEventListener('click', () => location.reload());
+    document.getElementById('protected-show').addEventListener('click', event => {
+      const show = password.type === 'password';
+      password.type = show ? 'text' : 'password';
+      event.currentTarget.textContent = show ? 'Hide' : 'Show';
+      event.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      event.currentTarget.setAttribute('aria-pressed', String(show));
+    });
+    password.addEventListener('input', () => {
+      password.removeAttribute('aria-invalid');
+      errorMessage.textContent = '';
+    });
+
+    if (!globalThis.crypto?.subtle) {
+      errorMessage.textContent = 'Decryption requires a current browser and HTTPS or localhost.';
+      unlockButton.disabled = true;
+      return;
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      unlockButton.disabled = true;
+      unlockButton.textContent = 'Unlocking...';
+      password.removeAttribute('aria-invalid');
+      errorMessage.textContent = '';
+      try {
+        const payload = JSON.parse(document.getElementById('protected-content-data').textContent);
+        if (payload.version !== 1 || payload.iterations !== 600000) {
+          throw new Error('Unsupported encrypted content format.');
+        }
+        const material = await crypto.subtle.importKey(
+          'raw', new TextEncoder().encode(password.value), 'PBKDF2', false, ['deriveKey']
+        );
+        const key = await crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: decode(payload.salt), iterations: payload.iterations, hash: 'SHA-256' },
+          material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+        );
+        const plaintext = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: decode(payload.iv) }, key, decode(payload.ciphertext)
+        );
+        const template = document.createElement('template');
+        template.innerHTML = new TextDecoder().decode(plaintext);
+        const scripts = [...template.content.querySelectorAll('script')];
+        scripts.forEach(script => script.remove());
+        body.replaceChildren(template.content);
+        scripts.forEach(original => {
+          const script = document.createElement('script');
+          script.textContent = original.textContent;
+          body.appendChild(script);
+        });
+        password.value = '';
+        document.getElementById('protected-gate').hidden = true;
+        document.getElementById('protected-lock').hidden = false;
+        body.hidden = false;
+        body.querySelector('input, button, a')?.focus();
+      } catch (error) {
+        if (error.name === 'OperationError') {
+          errorMessage.textContent = 'Could not unlock. Try again.';
+          password.setAttribute('aria-invalid', 'true');
+          password.focus();
+          password.select();
+        } else {
+          console.error('Unable to decrypt protected content:', error);
+          errorMessage.textContent = 'Unable to open this page. ' + error.message;
+        }
+      } finally {
+        unlockButton.disabled = false;
+        unlockButton.textContent = 'Unlock';
+      }
+    });
+  })();
+</script>
